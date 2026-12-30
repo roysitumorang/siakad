@@ -13,6 +13,7 @@ Written in plain Java 25 without a framework, on PostgreSQL 19 and Kafka 4.4. Th
 1. [docs/DEVELOPER_GUIDE.md](docs/DEVELOPER_GUIDE.md): the layers, one request from start to end, how to add a feature.
 2. [docs/specs](docs/specs/README.md): what each feature does, rule by rule, with its routes.
 3. [docs/TESTING.md](docs/TESTING.md): running and writing tests.
+4. [docs/LOAD_TEST.md](docs/LOAD_TEST.md): how it does in study plan week, and how to measure it.
 
 ## Requirements
 
@@ -63,7 +64,7 @@ CREATE DATABASE siakad OWNER siakad;
 
 - Put nginx or another proxy with TLS in front; the server speaks plain HTTP.
 - Several servers can run side by side. They share events and scheduled tasks by themselves. Each takes up to `DB_MAX_CONNECTIONS` + 1 connections.
-- Start it with `java -XX:+UseSerialGC -Xmx128m -jar target/siakad.jar run`, like `make run` does. That heap was enough for busify; nobody has measured siakad under load yet. Do that before the first study plan week, when every student comes at once.
+- Start it with `java -XX:+UseSerialGC -Xmx128m -jar target/siakad.jar run`, like `make run` does: about 225 MB with 50 clients at once, 300 MB with 300. Read [docs/LOAD_TEST.md](docs/LOAD_TEST.md) before the first study plan week.
 - `GET /health` answers 200 while the database does.
 - Watch the topic `siakad-dead`: an event there failed five times ([docs/specs/15-events.md](docs/specs/15-events.md)).
 

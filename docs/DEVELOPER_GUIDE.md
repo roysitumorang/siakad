@@ -62,7 +62,7 @@ A constraint's message for people is in `ConstraintMessages`. Add yours there wh
 - Compare with a list by `= ANY($1)`.
 - A `$n` next to a range needs its type: `valid_during @> $5::date`.
 - Every value is a parameter, also a limit, so that PostgreSQL plans a statement once and not for every request.
-- Enrollments, scores and student attendances grow every semester. A new filter on them needs an index.
+- Enrollments, scores and student attendances grow every semester. A new filter on them needs an index; try it on the data of [LOAD_TEST.md](LOAD_TEST.md).
 - Lists go through `PageQuery`, which finds the ids of the page before reading the rows.
 
 ### Migrations go up and down

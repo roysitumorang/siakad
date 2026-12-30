@@ -56,7 +56,9 @@ public final class ResultService {
     }
 
     public Set<UUID> findPassedCourseIds(SqlSession session, UUID studentId) {
-        return findTranscript(session, studentId).passedCourseIds(settingRepository.find(session).passingGradePoint());
+        BigDecimal passingGradePoint = settingRepository.find(session).passingGradePoint();
+        return Transcript.of(gradeRepository.findResults(session, List.of(studentId)), passingGradePoint)
+                .passedCourseIds(passingGradePoint);
     }
 
     public SemesterResult findSemesterResult(UUID studentId, UUID periodId) {

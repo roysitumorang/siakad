@@ -81,7 +81,18 @@ public final class StudyPlanService {
                 .orElseThrow(() -> ApplicationException.notFound("study plan"));
     }
 
-    /** KRS-08: someone else's plan looks like none at all. */
+    /** KRS-08: someone else's plan looks like none at all. Answers the plan without its classes. */
+    private StudyPlan findOwnPlan(UUID id, CurrentUser currentUser) {
+        StudyPlan plan = findPlanOnly(database, id);
+        requireAccess(plan, currentUser);
+        return plan;
+    }
+
+    private StudyPlan findPlanOnly(SqlSession session, UUID id) {
+        return studyPlanRepository.findPlanOnly(session, id)
+                .orElseThrow(() -> ApplicationException.notFound("study plan"));
+    }
+
     private static void requireAccess(StudyPlan plan, CurrentUser currentUser) {
         boolean isAllowed = switch (currentUser.role()) {
             case STUDENT -> plan.studentId().equals(currentUser.studentId());
@@ -146,7 +157,7 @@ public final class StudyPlanService {
     }
 
     public StudyPlan addClass(UUID planId, UUID classId, CurrentUser currentUser) {
-        StudyPlan plan = findPlanFor(planId, currentUser);
+        StudyPlan plan = findOwnPlan(planId, currentUser);
         AcademicPeriod period = academicService.findPeriod(plan.periodId());
         requireOpen(period, currentUser);
         CourseClass courseClass = classService.findClass(classId);
@@ -156,6 +167,10 @@ public final class StudyPlanService {
         }
         if (courseClass.gradedAt() != null) {
             throw ApplicationException.ruleBroken("the grades of the class are already published");
+        }
+        // KRS-05: spares the rest for a class that is full already; the seat itself is taken below
+        if (courseClass.enrolledCount() >= courseClass.capacity()) {
+            throw ApplicationException.ruleBroken("the class is full");
         }
         if (!studyPlanRepository.isInCurriculum(database, plan.studentId(), course.id())) {
             throw ApplicationException.ruleBroken(course.code() + " isn't in the student's curriculum");
@@ -168,7 +183,9 @@ public final class StudyPlanService {
                 throw ApplicationException.ruleBroken("the plan would have " + (locked.credits() + course.credits())
                         + " credits, and " + maximumCredits + " are allowed");
             }
-            studyPlanRepository.updateMaximumCredits(transaction, planId, maximumCredits);
+            if (locked.maximumCredits() != maximumCredits) {
+                studyPlanRepository.updateMaximumCredits(transaction, planId, maximumCredits);
+            }
             studyPlanRepository.insertEnrollment(transaction, planId, classId, course.id(), clock.now());
             studyPlanRepository.addSeats(transaction, classId, 1);
             // after taking the seat, because from then on the timetable of the class can't change any more (CLS-05)
@@ -199,11 +216,12 @@ public final class StudyPlanService {
     public StudyPlan removeClass(UUID enrollmentId, CurrentUser currentUser) {
         StudyPlan.Enrollment enrollment = studyPlanRepository.findEnrollment(database, enrollmentId)
                 .orElseThrow(() -> ApplicationException.notFound("class in a study plan"));
-        StudyPlan plan = findPlanFor(enrollment.studyPlanId(), currentUser);
+        StudyPlan plan = findOwnPlan(enrollment.studyPlanId(), currentUser);
         requireOpen(academicService.findPeriod(plan.periodId()), currentUser);
         database.inTransaction(transaction -> {
-            StudyPlan locked = lockDraft(transaction, plan.id());
-            if (locked.enrollments().stream().noneMatch(item -> item.id().equals(enrollmentId))) {
+            lockDraft(transaction, plan.id());
+            // two requests may remove it at once; the seat is given back once
+            if (studyPlanRepository.findEnrollment(transaction, enrollmentId).isEmpty()) {
                 throw ApplicationException.notFound("class in a study plan");
             }
             if (studyPlanRepository.isInUse(transaction, enrollmentId)) {
@@ -222,7 +240,7 @@ public final class StudyPlanService {
 
     private StudyPlan lock(SqlSession transaction, UUID planId, StudyPlan.Status... expected) {
         studyPlanRepository.lockPlan(transaction, planId);
-        StudyPlan plan = findPlan(transaction, planId);
+        StudyPlan plan = findPlanOnly(transaction, planId);
         if (!List.of(expected).contains(plan.status())) {
             throw ApplicationException.ruleBroken("the study plan is " + plan.status().value());
         }
@@ -230,10 +248,10 @@ public final class StudyPlanService {
     }
 
     public StudyPlan submit(UUID id, CurrentUser currentUser) {
-        StudyPlan plan = findPlanFor(id, currentUser);
+        StudyPlan plan = findOwnPlan(id, currentUser);
         requireOpen(academicService.findPeriod(plan.periodId()), currentUser);
         database.inTransaction(transaction -> {
-            if (lockDraft(transaction, id).enrollments().isEmpty()) {
+            if (lockDraft(transaction, id).credits() == 0) {
                 throw ApplicationException.ruleBroken("the study plan has no classes");
             }
             studyPlanRepository.submit(transaction, id, currentUser.id(), clock.now());
@@ -244,7 +262,7 @@ public final class StudyPlanService {
 
     /** KRS-07: by the advisor, or by the academic office for them. */
     public StudyPlan approve(UUID id, CurrentUser currentUser) {
-        findPlanFor(id, currentUser);
+        findOwnPlan(id, currentUser);
         database.inTransaction(transaction -> {
             lock(transaction, id, StudyPlan.Status.SUBMITTED);
             requireUngraded(transaction, id);
@@ -257,7 +275,7 @@ public final class StudyPlanService {
 
     /** KRS-07: back to draft, with the reason. Only the academic office reopens a plan that was approved. */
     public StudyPlan sendBack(UUID id, String note, CurrentUser currentUser) {
-        findPlanFor(id, currentUser);
+        findOwnPlan(id, currentUser);
         StudyPlan.Status[] expected = currentUser.role() == Role.LECTURER
                 ? new StudyPlan.Status[] {StudyPlan.Status.SUBMITTED}
                 : new StudyPlan.Status[] {StudyPlan.Status.SUBMITTED, StudyPlan.Status.APPROVED};
