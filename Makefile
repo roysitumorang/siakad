@@ -13,7 +13,7 @@ test:
 test-api:
 	mvn -q -B test -Dtest.groups=api
 
-# a small heap to start with; raise it when a load test says so
+# a small heap is enough: about 225 MB with 50 clients at once (docs/LOAD_TEST.md)
 JAVA_OPTIONS ?= -XX:+UseSerialGC -Xmx128m
 
 run: build

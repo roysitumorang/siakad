@@ -38,10 +38,15 @@ public final class StudyPlanRepository {
 
     /** With its classes. */
     public Optional<StudyPlan> findPlan(SqlSession session, UUID id) {
+        return findPlanOnly(session, id).map(plan -> plan.withEnrollments(findEnrollments(session, id)));
+    }
+
+    /** Without its classes, for who only looks at the student, the status and the credits. */
+    public Optional<StudyPlan> findPlanOnly(SqlSession session, UUID id) {
         return session.findOne(
                 StudyPlanRepository::map,
                 "SELECT " + COLUMNS + " FROM study_plans " + JOINS + " WHERE study_plans.id = $1",
-                id).map(plan -> plan.withEnrollments(findEnrollments(session, id)));
+                id);
     }
 
     public Optional<StudyPlan> findPlanOf(SqlSession session, UUID studentId, UUID periodId) {
@@ -156,18 +161,28 @@ public final class StudyPlanRepository {
         session.execute("UPDATE classes SET enrolled_count = enrolled_count + $1 WHERE id = $2", seats, classId);
     }
 
-    /** KRS-04: the class of the plan that meets at the same time as {@code classId}, such as "IF101 A". */
+    /**
+     * KRS-04: the class of the plan that meets at the same time as {@code classId}, such as "IF101 A". MATERIALIZED
+     * makes PostgreSQL read these few meetings first. Without it, it looked through every meeting of all semesters at
+     * that hour: 3 ms, while everyone else who wanted the class waited (docs/LOAD_TEST.md).
+     */
     public Optional<String> findClash(SqlSession session, UUID planId, UUID classId) {
         return session.findOne(
                 row -> row.text("name"),
                 """
+                WITH taken AS MATERIALIZED (
+                    SELECT enrollments.class_id, class_meetings.weekday, class_meetings.during
+                    FROM enrollments
+                    JOIN class_meetings ON class_meetings.class_id = enrollments.class_id
+                    WHERE enrollments.study_plan_id = $1 AND enrollments.class_id <> $2
+                ), wanted AS MATERIALIZED (
+                    SELECT weekday, during FROM class_meetings WHERE class_id = $2
+                )
                 SELECT courses.code || ' ' || classes.name AS name
-                FROM enrollments
-                JOIN classes ON classes.id = enrollments.class_id
+                FROM taken
+                JOIN wanted ON wanted.weekday = taken.weekday AND wanted.during && taken.during
+                JOIN classes ON classes.id = taken.class_id
                 JOIN courses ON courses.id = classes.course_id
-                JOIN class_meetings AS taken ON taken.class_id = classes.id
-                JOIN class_meetings AS wanted ON wanted.weekday = taken.weekday AND wanted.during && taken.during
-                WHERE enrollments.study_plan_id = $1 AND classes.id <> $2 AND wanted.class_id = $2
                 LIMIT 1""",
                 planId, classId);
     }
